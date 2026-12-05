@@ -37,6 +37,22 @@ model Escuela {
   staff       Usuario[]     @relation("StaffEscuela")
 }
 
+enum NivelCrisis {
+  NINGUNA
+  LEVE
+  MODERADA
+  ALTA
+}
+
+// Una familia agrupa a uno o más apoderados (pueden compartir o no la cuenta)
+// y a sus estudiantes. La instancia TINA es por familia.
+model Familia {
+  id          String        @id @default(cuid())
+  nombre      String?
+  apoderados  Usuario[]
+  tina        Tina?
+}
+
 model Usuario {
   id          String        @id @default(cuid())
   rut         String        @unique
@@ -46,9 +62,11 @@ model Usuario {
   rol         Rol
   escuelaId   String?
   escuela     Escuela?      @relation("StaffEscuela", fields: [escuelaId], references: [id])
+  familiaId   String?
+  familia     Familia?      @relation(fields: [familiaId], references: [id])
   hijos       Vinculo[]
   cursos      Curso[]       @relation("DocenteCurso")
-  tina        Tina?
+  reportes    ReporteDiario[]
 }
 
 model Curso {
@@ -67,6 +85,42 @@ model Estudiante {
   cursoId     String
   curso       Curso         @relation(fields: [cursoId], references: [id])
   apoderados  Vinculo[]
+  perfil      PerfilApoyo?
+  reportes    ReporteDiario[]
+}
+
+// Perfil de apoyo del estudiante neurodivergente (dato sensible: acceso restringido)
+model PerfilApoyo {
+  id              String     @id @default(cuid())
+  estudianteId    String     @unique
+  estudiante      Estudiante @relation(fields: [estudianteId], references: [id])
+  condiciones     String[]   // ej: TEA, TDAH, TEL (declarado por la familia)
+  enPIE           Boolean    @default(false)
+  desencadenantes String[]   // lo que suele gatillar desregulación
+  estrategias     String[]   // lo que ayuda a regular
+  comunicacion    String?    // verbal, no verbal, pictogramas, etc.
+  actualizadoEn   DateTime   @updatedAt
+}
+
+// Informe diario que la profesora/encargado registra por estudiante
+model ReporteDiario {
+  id            String      @id @default(cuid())
+  estudianteId  String
+  estudiante    Estudiante  @relation(fields: [estudianteId], references: [id])
+  autorId       String
+  autor         Usuario     @relation(fields: [autorId], references: [id])
+  fecha         DateTime    @db.Date
+  conducta      String      // informe general del día
+  animo         Int?        // 1-5
+  huboCrisis    Boolean     @default(false)
+  nivelCrisis   NivelCrisis @default(NINGUNA)
+  detalleCrisis String?     // qué pasó, gatillante, duración
+  manejo        String?     // cómo se acompañó/reguló
+  logros        String?
+  notas         String?
+  resumenTina   String?     // versión cálida y clara generada por TINA para la familia
+  creadoEn      DateTime    @default(now())
+  @@unique([estudianteId, fecha])
 }
 
 model Vinculo {
@@ -81,8 +135,8 @@ model Vinculo {
 
 model Tina {
   id           String       @id @default(cuid())
-  apoderadoId  String       @unique
-  apoderado    Usuario      @relation(fields: [apoderadoId], references: [id])
+  familiaId    String       @unique
+  familia      Familia      @relation(fields: [familiaId], references: [id])
   creadaEn     DateTime     @default(now())
   mensajes     Mensaje[]
 }

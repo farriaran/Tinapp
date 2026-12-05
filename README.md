@@ -10,7 +10,9 @@ Plataforma modular para hackatones enfocada en **industrias olvidadas**. Cada m�
 
 1. **Familias** (`modulos/01-familias`): un apoderado (padre o madre) crea su cuenta, agrega a sus hijos estudiantes y se hace *match* con su escuela o colegio. Al crear la cuenta se instancia su TINA.
 2. **Establecimientos** (`modulos/02-establecimientos`): administración de la información educacional con jerarquía **SLEP > Escuela > Encargado > Docentes**.
-3. **TINA** (`modulos/03-tina`): canal de comunicación docente ↔ apoderado mediado por el LLM.
+3. **TINA** (`modulos/03-tina`): informe diario de conducta y crisis por estudiante, que TINA resume para la familia; los apoderados (cuenta compartida o separada) entran a ver las novedades y preguntar.
+
+> Foco inicial: niños y niñas con condición neurodivergente.
 
 Ver [`docs/arquitectura.md`](docs/arquitectura.md) y el modelo de datos en [`prisma/schema.prisma`](prisma/schema.prisma).
 
