@@ -17,13 +17,17 @@ async function llamarLLM(system: string, mensajes: { role: "user" | "assistant";
   if (!apiKey) return null;
   const base = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
   const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+  const effort =
+    process.env.OPENAI_REASONING_EFFORT || (base.includes("googleapis.com") ? "low" : undefined);
   const res = await fetch(`${base}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
       model,
       temperature: 0.6,
-      max_tokens: 350,
+      // Modelos con razonamiento (Gemini 3+) gastan tokens pensando: dejamos margen
+      max_tokens: Number(process.env.OPENAI_MAX_TOKENS) || 2048,
+      ...(effort ? { reasoning_effort: effort } : {}),
       messages: [{ role: "system", content: system }, ...mensajes],
     }),
   });
