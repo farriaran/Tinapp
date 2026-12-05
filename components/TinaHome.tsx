@@ -10,6 +10,8 @@ import { HOY, apoderada, estudiante, fechaLarga, mensajesIniciales, reportesMock
 import { EVENTO_REPORTES, todosLosReportes } from "@/lib/reportes";
 
 type Estado = "reposo" | "escuchando" | "pensando" | "hablando";
+/** Motor de voz: ElevenLabs (vía /api/voz) o la voz del navegador (Web Speech API). */
+type MotorVoz = "verificando" | "elevenlabs" | "navegador";
 
 // Tipos mínimos de Web Speech API (no vienen en lib.dom de TS)
 interface ResultadoVoz {
@@ -55,11 +57,38 @@ export function TinaHome() {
   const [correoEnviado, setCorreoEnviado] = useState(false);
   const [reportes, setReportes] = useState<ReporteDiario[]>(reportesMock);
   const [ultimaTina, setUltimaTina] = useState<string | null>(null);
+  const [motorVoz, setMotorVoz] = useState<MotorVoz>("verificando");
 
   const reconocedor = useRef<Reconocedor | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const mensajesRef = useRef(mensajes);
   mensajesRef.current = mensajes;
+  // audio de ElevenLabs en curso
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const vozAbortRef = useRef<AbortController | null>(null);
+  const turnoVozRef = useRef(0); // invalida respuestas de voz viejas
+  const elevenDisponible = useRef<boolean | null>(null);
+
+  // ¿El servidor tiene ElevenLabs configurado? (la clave nunca llega al cliente)
+  useEffect(() => {
+    let vivo = true;
+    fetch("/api/voz", { cache: "no-store" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ elevenlabs?: boolean }>) : { elevenlabs: false }))
+      .then((d) => {
+        if (!vivo) return;
+        elevenDisponible.current = Boolean(d.elevenlabs);
+        setMotorVoz(d.elevenlabs ? "elevenlabs" : "navegador");
+      })
+      .catch(() => {
+        if (!vivo) return;
+        elevenDisponible.current = false;
+        setMotorVoz("navegador");
+      });
+    return () => {
+      vivo = false;
+    };
+  }, []);
 
   // cronómetro de la conversación
   useEffect(() => {
@@ -91,23 +120,106 @@ export function TinaHome() {
 
   const reporteHoy = reportes.find((r) => r.fecha === HOY) ?? reportes[0] ?? null;
 
+  /** Corta cualquier voz en curso (ElevenLabs o navegador). */
+  const detenerVoz = useCallback(() => {
+    turnoVozRef.current++;
+    vozAbortRef.current?.abort();
+    vozAbortRef.current = null;
+    const a = audioRef.current;
+    if (a) {
+      a.onplaying = a.onended = a.onerror = a.onpause = null;
+      a.pause();
+      audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    if (typeof window !== "undefined") window.speechSynthesis?.cancel();
+    setEstado((e) => (e === "hablando" ? "reposo" : e));
+  }, []);
+
+  useEffect(() => detenerVoz, [detenerVoz]);
+
+  /** Voz del navegador (Web Speech API), como respaldo. */
+  const hablarNavegador = useCallback((frase: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(frase);
+    u.lang = "es-CL";
+    const voces = synth.getVoices();
+    const voz =
+      voces.find((v) => /catalina/i.test(v.name)) ?? voces.find((v) => v.lang === "es-CL") ?? voces.find((v) => v.lang?.startsWith("es"));
+    if (voz) u.voice = voz;
+    u.rate = 1.02;
+    u.onstart = () => setEstado("hablando");
+    u.onend = () => setEstado((e) => (e === "hablando" ? "reposo" : e));
+    synth.speak(u);
+  }, []);
+
   const hablar = useCallback(
-    (frase: string) => {
-      if (silenciado || typeof window === "undefined" || !("speechSynthesis" in window)) return;
-      const synth = window.speechSynthesis;
-      synth.cancel();
-      const u = new SpeechSynthesisUtterance(frase);
-      u.lang = "es-CL";
-      const voces = synth.getVoices();
-      const voz =
-        voces.find((v) => /catalina/i.test(v.name)) ?? voces.find((v) => v.lang === "es-CL") ?? voces.find((v) => v.lang?.startsWith("es"));
-      if (voz) u.voice = voz;
-      u.rate = 1.02;
-      u.onstart = () => setEstado("hablando");
-      u.onend = () => setEstado((e) => (e === "hablando" ? "reposo" : e));
-      synth.speak(u);
+    async (frase: string) => {
+      if (silenciado || typeof window === "undefined") return;
+      detenerVoz();
+      const turno = turnoVozRef.current;
+
+      if (elevenDisponible.current !== false) {
+        const ctrl = new AbortController();
+        vozAbortRef.current = ctrl;
+        try {
+          const res = await fetch("/api/voz", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ texto: frase }),
+            signal: ctrl.signal,
+          });
+          if (turno !== turnoVozRef.current) return; // silenciado o reemplazado mientras cargaba
+          if (res.status === 501) {
+            // sin clave en el servidor: desde ahora, voz del navegador
+            elevenDisponible.current = false;
+            setMotorVoz("navegador");
+          } else if (res.ok) {
+            const blob = await res.blob();
+            if (turno !== turnoVozRef.current) return;
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            audioRef.current = audio;
+            audioUrlRef.current = url;
+            const terminar = () => {
+              if (audioRef.current !== audio) return;
+              audioRef.current = null;
+              URL.revokeObjectURL(url);
+              audioUrlRef.current = null;
+              setEstado((e) => (e === "hablando" ? "reposo" : e));
+            };
+            audio.onplaying = () => {
+              if (audioRef.current === audio) setEstado("hablando");
+            };
+            audio.onended = terminar;
+            audio.onerror = terminar;
+            try {
+              await audio.play();
+              elevenDisponible.current = true;
+              setMotorVoz("elevenlabs");
+              return;
+            } catch {
+              // autoplay bloqueado u otro error: cae al navegador
+              if (audioRef.current === audio) terminar();
+              if (turno !== turnoVozRef.current) return;
+            }
+          }
+          // otro error (502, etc.): esta vez usa el navegador, pero sigue intentando ElevenLabs
+        } catch {
+          if (turno !== turnoVozRef.current) return; // abortado por Silenciar
+        } finally {
+          if (vozAbortRef.current === ctrl) vozAbortRef.current = null;
+        }
+      }
+      if (turno !== turnoVozRef.current) return;
+      hablarNavegador(frase);
     },
-    [silenciado],
+    [silenciado, detenerVoz, hablarNavegador],
   );
 
   const enviar = useCallback(
@@ -135,7 +247,7 @@ export function TinaHome() {
         setUltimaTina(respuesta);
         if (/qued[oó] enviado|lo envi[eé]|envi[eé] el correo/i.test(respuesta)) setCorreoEnviado(true);
         setEstado("reposo");
-        hablar(respuesta);
+        void hablar(respuesta);
       } catch {
         setEstado("reposo");
         setAviso("No pude conectarme con TINA. Revisa tu conexión.");
@@ -161,7 +273,7 @@ export function TinaHome() {
       return;
     }
     if (silenciado) setSilenciado(false);
-    window.speechSynthesis?.cancel();
+    detenerVoz();
     const rec = new Ctor();
     rec.lang = "es-CL";
     rec.interimResults = true;
@@ -194,18 +306,16 @@ export function TinaHome() {
     } catch {
       setEstado("reposo");
     }
-  }, [estado, detenerEscucha, enviar, silenciado]);
+  }, [estado, detenerEscucha, detenerVoz, enviar, silenciado]);
 
   const alternarSilencio = () => {
-    setSilenciado((v) => {
-      const nuevo = !v;
-      if (nuevo) {
-        window.speechSynthesis?.cancel();
-        reconocedor.current?.abort();
-        setEstado("reposo");
-      }
-      return nuevo;
-    });
+    const nuevo = !silenciado;
+    setSilenciado(nuevo);
+    if (nuevo) {
+      detenerVoz();
+      reconocedor.current?.abort();
+      setEstado("reposo");
+    }
   };
 
   const enviarCorreo = () => {
@@ -234,10 +344,35 @@ export function TinaHome() {
             <Icon name="audio" className="h-4 w-4" strokeWidth={2} />
             Conversación activa
           </p>
-          <span className="flex shrink-0 items-center gap-2 rounded-full border border-tina-line bg-white px-3 py-1.5 text-[12px] text-tina-ink/80 shadow-sm sm:px-4 sm:py-2 sm:text-[13px]">
-            <span className="h-2 w-2 rounded-full bg-emerald-400" />
+          <span
+            className="flex shrink-0 items-center gap-2 rounded-full border border-tina-line bg-white px-3 py-1.5 text-[12px] text-tina-ink/80 shadow-sm sm:px-4 sm:py-2 sm:text-[13px]"
+            title={
+              motorVoz === "elevenlabs"
+                ? "TINA habla con una voz de ElevenLabs"
+                : motorVoz === "navegador"
+                  ? "TINA habla con la voz del navegador (Web Speech API)"
+                  : "Revisando la voz disponible…"
+            }
+            aria-live="polite"
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                silenciado ? "bg-tina-pink" : motorVoz === "elevenlabs" ? "bg-emerald-400" : motorVoz === "navegador" ? "bg-amber-400" : "bg-tina-soft"
+              }`}
+            />
             <span>
-              Voz Catalina<span className="hidden sm:inline"> · Chile</span>
+              {motorVoz === "elevenlabs" ? (
+                <>
+                  Voz ElevenLabs<span className="hidden sm:inline"> · Chile</span>
+                </>
+              ) : motorVoz === "navegador" ? (
+                <>
+                  Voz Catalina<span className="hidden sm:inline"> · navegador</span>
+                </>
+              ) : (
+                "Voz…"
+              )}
+              {silenciado && <span className="hidden sm:inline"> · silenciada</span>}
             </span>
           </span>
         </div>
