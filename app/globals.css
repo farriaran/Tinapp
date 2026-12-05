@@ -1,0 +1,51 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background:
+    radial-gradient(1200px 600px at 15% -10%, #e9edfb 0%, transparent 60%),
+    radial-gradient(900px 600px at 110% 110%, #efeafd 0%, transparent 55%),
+    #f1f4fc;
+  min-height: 100dvh;
+}
+
+@layer components {
+  .card {
+    @apply rounded-[22px] bg-white shadow-card;
+  }
+  .label {
+    @apply text-[12px] font-semibold uppercase tracking-label text-tina-ink/70;
+  }
+  .campo {
+    @apply w-full rounded-xl border border-tina-line bg-white px-3.5 py-2.5 text-[15px] text-tina-ink outline-none transition placeholder:text-tina-soft focus:border-tina-violet/60 focus:ring-4 focus:ring-tina-violet/10;
+  }
+}
+
+@keyframes tina-dot {
+  0%, 80%, 100% { transform: translateY(0); opacity: 0.45; }
+  40% { transform: translateY(-3px); opacity: 1; }
+}
+.tina-dot { animation: tina-dot 1.4s ease-in-out infinite; }
+
+@keyframes tina-pulse {
+  0% { transform: scale(1); opacity: 0.55; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+.tina-pulse { animation: tina-pulse 1.8s ease-out infinite; }
+
+@keyframes tina-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.018); }
+}
+.tina-breathe { animation: tina-breathe 5s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tina-dot, .tina-pulse, .tina-breathe { animation: none; }
+}
+
+.scroll-fino { scrollbar-width: thin; scrollbar-color: #dfe2f2 transparent; }
