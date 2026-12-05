@@ -18,7 +18,8 @@ const MAX_CARACTERES = 2500; // tope para no gastar créditos en textos enormes
 
 function config() {
   const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
-  const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim();
+  // Voz por defecto: "Katty - Warm, Natural" (chilena, ElevenLabs Voice Library)
+  const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || "rydssQ600JSAmdsCmuQu";
   const modelId = process.env.ELEVENLABS_MODEL_ID?.trim() || "eleven_multilingual_v2";
   return apiKey && voiceId ? { apiKey, voiceId, modelId } : null;
 }
